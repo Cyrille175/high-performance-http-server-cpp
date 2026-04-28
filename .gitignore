@@ -1,0 +1,51 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+
+# CMake artifacts
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+Testing/
+Makefile
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CTestTestfile.cmake
+_deps/
+
+# Compiled objects / binaries
+*.o
+*.obj
+*.so
+*.so.*
+*.dylib
+*.dll
+*.a
+*.lib
+*.exe
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+.cache/
+.clangd/
+.ccls-cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Profiling output
+perf.data
+perf.data.old
+flamegraph.svg
+*.prof
+
+# Logs
+*.log
+logs/
