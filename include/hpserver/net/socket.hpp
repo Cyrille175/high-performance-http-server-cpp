@@ -5,39 +5,73 @@
 
 namespace hpserver::net {
 
-/// RAII wrapper around a POSIX socket file descriptor.
-///
-/// This is intentionally minimal for now. We will extend it with
-/// non-blocking mode, epoll registration and zero-copy helpers later.
+// Pulled out of Socket so internal struct members can hold a Socket by value
+// without running into "incomplete type" issues during class definition.
+enum class IoStatus : std::uint8_t {
+    Ok,         // bytes count is meaningful
+    WouldBlock, // EAGAIN / EWOULDBLOCK — try again later
+    Closed,     // peer closed (recv returned 0)
+    Error,      // hard error; close the connection
+};
+
+struct IoResult {
+    IoStatus    status;
+    std::size_t bytes;     // valid when status == Ok
+};
+
+// RAII wrapper around a POSIX socket fd.
+//
+// The blocking variants (recv/sendAll/accept) keep their old throw-on-error
+// semantics — fine for setup paths and for tests.
+//
+// For the event loop, use the *NB variants below: they don't throw on
+// EAGAIN/EWOULDBLOCK, they just return a status. Keeping exceptions out of
+// the per-event hot path is one of the main reasons epoll wins.
 class Socket {
 public:
     Socket() = default;
     explicit Socket(int fd);
     ~Socket();
 
-    // Non-copyable, movable.
     Socket(const Socket&) = delete;
     Socket& operator=(const Socket&) = delete;
     Socket(Socket&& other) noexcept;
     Socket& operator=(Socket&& other) noexcept;
 
-    /// Create a TCP listening socket bound to (host, port).
-    /// Throws std::system_error on failure.
-    static Socket listenTcp(const std::string& host, std::uint16_t port, int backlog = 128);
+    /// Listening socket. `nonblock=true` sets O_NONBLOCK on the fd so
+    /// accept() returns EAGAIN instead of blocking when nothing's pending.
+    /// `reuse_port=true` enables SO_REUSEPORT so multiple listeners can
+    /// bind the same (host,port) and have the kernel load-balance across
+    /// them — this is how the worker pool gets parallelism with no
+    /// central acceptor thread.
+    static Socket listenTcp(const std::string& host, std::uint16_t port,
+                            int backlog = 512, bool nonblock = false,
+                            bool reuse_port = false);
 
-    /// Accept a new client connection. Blocking call for now.
-    Socket accept() const;
+    // ------- blocking API (used by tests and demos) -------
+    Socket           accept() const;
+    std::size_t      sendAll(const char* data, std::size_t size) const;
+    std::size_t      recv(char* buffer, std::size_t size) const;
 
-    /// Send all bytes of `data`. Returns total bytes sent.
-    std::size_t sendAll(const char* data, std::size_t size) const;
+    // ------- non-blocking API (used by the event loop) -------
+    [[nodiscard]] IoResult recvNB(char* buffer, std::size_t size) const noexcept;
+    [[nodiscard]] IoResult sendNB(const char* data, std::size_t size) const noexcept;
 
-    /// Receive up to `size` bytes into `buffer`. Returns bytes read (0 = peer closed).
-    std::size_t recv(char* buffer, std::size_t size) const;
+    // Accept on a non-blocking listener. On Ok, `out_client` becomes valid
+    // (already non-blocking thanks to accept4(SOCK_NONBLOCK)).
+    // On WouldBlock or Error, `out_client` is left in default state.
+    [[nodiscard]] IoStatus acceptNB(Socket& out_client) const noexcept;
 
-    [[nodiscard]] int fd() const noexcept { return fd_; }
+    // ------- common helpers -------
+    void setNonBlocking() const;
+    void setReusePort()   const;        // SO_REUSEPORT for the worker pool
+    void setTcpNoDelay()  const;        // disable Nagle for low-latency replies
+
+    [[nodiscard]] int  fd()      const noexcept { return fd_; }
     [[nodiscard]] bool isValid() const noexcept { return fd_ >= 0; }
 
-    void close() noexcept;
+    void                close()    noexcept;
+    [[nodiscard]] int   release()  noexcept;
 
 private:
     int fd_ = -1;

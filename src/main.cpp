@@ -1,126 +1,150 @@
 #include <atomic>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
-#include <string_view>
+#include <thread>
+
+#include "assets.hpp"
 
 #include "hpserver/http/parser.hpp"
-#include "hpserver/net/socket.hpp"
-
-// First real iteration: blocking accept(), one client at a time, but with a
-// proper parser, routing and keep-alive. Concurrency comes next (epoll +
-// thread pool, week 2).
+#include "hpserver/http/response.hpp"
+#include "hpserver/server/thread_pool.hpp"
+#include "hpserver/util/metrics.hpp"
 
 namespace {
 
-std::atomic<bool> g_running{true};
+std::atomic<bool>                  g_running{true};
+hpserver::server::ThreadPool*      g_pool = nullptr;
+hpserver::util::Metrics            g_metrics;
 
-void onSignal(int) { g_running = false; }
-
-// Build a minimal response. Plain string concat for now — once we move
-// to a real Response type with iovec writes, this goes away.
-std::string makeResponse(int status, std::string_view reason,
-                         std::string_view body, bool keep_alive) {
-    std::string out;
-    out.reserve(128 + body.size());
-    out += "HTTP/1.1 ";
-    out += std::to_string(status);
-    out += ' ';
-    out += reason;
-    out += "\r\nContent-Type: text/plain; charset=utf-8";
-    out += "\r\nContent-Length: ";
-    out += std::to_string(body.size());
-    out += "\r\nConnection: ";
-    out += keep_alive ? "keep-alive" : "close";
-    out += "\r\n\r\n";
-    out += body;
-    return out;
+void onSignal(int) {
+    g_running.store(false, std::memory_order_relaxed);
+    if (g_pool) g_pool->stop();
 }
 
-// Crude routing — fine for now, will become a real router in week 1.
-std::string route(const hpserver::http::Request& req) {
-    using hpserver::http::Method;
-    bool ka = req.wantsKeepAlive();
+using namespace hpserver::http;
 
+Response notFound() { Response r(404); r.setBody("not found\n"); return r; }
+Response stats()    {
+    Response r(200);
+    r.setBodyOwned(hpserver::util::Metrics::toJson(g_metrics.snapshot()),
+                   "application/json")
+     .addHeader("Cache-Control", "no-store");
+    return r;
+}
+Response prom()     {
+    Response r(200);
+    r.setBodyOwned(hpserver::util::Metrics::toPrometheus(g_metrics.snapshot()),
+                   "text/plain; version=0.0.4");
+    return r;
+}
+Response home()     {
+    Response r(200);
+    r.setBody(hpserver::assets::homepage, "text/html; charset=utf-8");
+    return r;
+}
+
+Response dispatch(const Request& req) {
     if (req.method == Method::Get) {
-        if (req.path == "/")        return makeResponse(200, "OK", "hpserver up\n", ka);
-        if (req.path == "/hello")   return makeResponse(200, "OK", "hello!\n", ka);
-        if (req.path == "/goodbye") return makeResponse(200, "OK", "bye!\n", ka);
-    }
-    return makeResponse(404, "Not Found", "not found\n", ka);
-}
-
-void serveConnection(hpserver::net::Socket client) {
-    using namespace hpserver::http;
-
-    // One buffer per connection. 16 KB is way more than any well-behaved
-    // request line + headers; bodies bigger than that take multiple recvs.
-    std::string buf;
-    buf.reserve(16 * 1024);
-
-    Parser parser;
-
-    while (g_running) {
-        char chunk[4096];
-        std::size_t n = client.recv(chunk, sizeof(chunk));
-        if (n == 0) return;             // peer closed
-        buf.append(chunk, n);
-
-        // Drain as many pipelined requests as we can from the buffer.
-        while (true) {
-            Request req;
-            std::size_t consumed = 0;
-            auto status = parser.feed(buf.data(), buf.size(), req, consumed);
-
-            if (status == ParseStatus::NeedMore) break;     // recv more
-
-            if (status != ParseStatus::Done) {
-                // Error or TooLarge: send 400 and bail.
-                auto resp = makeResponse(400, "Bad Request", "bad request\n", false);
-                client.sendAll(resp.data(), resp.size());
-                return;
-            }
-
-            auto resp = route(req);
-            client.sendAll(resp.data(), resp.size());
-
-            if (!req.wantsKeepAlive()) return;
-
-            // shift remaining bytes (the next pipelined request, if any)
-            buf.erase(0, consumed);
-            parser.reset();
-
-            if (buf.empty()) break;
+        if (req.path == "/")          return home();
+        if (req.path == "/api/stats") return stats();
+        if (req.path == "/metrics")   return prom();
+        if (req.path == "/hello") {
+            Response r(200);
+            r.setBody("hello!\n");
+            return r;
+        }
+        if (req.path == "/goodbye") {
+            Response r(200);
+            r.setBody("bye!\n");
+            return r;
         }
     }
+    return notFound();
+}
+
+struct Args {
+    std::string   host        = "0.0.0.0";
+    std::uint16_t port        = 8080;
+    int           threads     = 0;     // 0 means auto = hardware_concurrency
+    bool          pin_cpus    = false;
+    bool          help        = false;
+};
+
+void usage(const char* prog) {
+    std::cout
+        << "usage: " << prog << " [options]\n"
+        << "  --host HOST       bind address (default 0.0.0.0)\n"
+        << "  --port N          listen port (default 8080)\n"
+        << "  --threads N       number of workers (default = CPU count)\n"
+        << "  --pin             pin each worker to a CPU core\n"
+        << "  -h, --help        show this help\n";
+}
+
+Args parseArgs(int argc, char** argv) {
+    Args a;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view s = argv[i];
+        auto next = [&](const char* name) -> const char* {
+            if (i + 1 >= argc) {
+                std::cerr << "missing value for " << name << '\n';
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (s == "--host")           a.host = next("--host");
+        else if (s == "--port")      a.port = static_cast<std::uint16_t>(std::atoi(next("--port")));
+        else if (s == "--threads")   a.threads = std::atoi(next("--threads"));
+        else if (s == "--pin")       a.pin_cpus = true;
+        else if (s == "-h" || s == "--help") a.help = true;
+        else {
+            std::cerr << "unknown option: " << s << '\n';
+            std::exit(2);
+        }
+    }
+    return a;
 }
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    Args args = parseArgs(argc, argv);
+    if (args.help) { usage(argv[0]); return 0; }
+    if (args.threads <= 0) {
+        int hw = static_cast<int>(std::thread::hardware_concurrency());
+        args.threads = hw > 0 ? hw : 1;
+    }
+
     std::signal(SIGINT,  onSignal);
     std::signal(SIGTERM, onSignal);
-    std::signal(SIGPIPE, SIG_IGN);   // we'd rather see EPIPE on send
+    std::signal(SIGPIPE, SIG_IGN);
 
     try {
-        auto listener = hpserver::net::Socket::listenTcp("0.0.0.0", 8080);
-        std::cout << "hpserver on http://0.0.0.0:8080\n"
-                  << "  GET /        -> hpserver up\n"
-                  << "  GET /hello   -> hello!\n"
-                  << "  GET /goodbye -> bye!\n"
-                  << "  anything else -> 404\n";
+        std::cout << "hpserver — epoll edge-triggered, " << args.threads
+                  << " worker(s)" << (args.pin_cpus ? " (pinned)" : "")
+                  << "\nlistening on " << args.host << ":" << args.port << "\n"
+                  << "  GET /           live dashboard (HTML)\n"
+                  << "  GET /api/stats  metrics as JSON\n"
+                  << "  GET /metrics    metrics as Prometheus exposition\n"
+                  << "  GET /hello      plain text demo\n"
+                  << "  GET /goodbye    plain text demo\n";
 
-        while (g_running) {
-            // accept() is still blocking. Each client is served sequentially
-            // until we add the event loop in week 2.
-            try {
-                serveConnection(listener.accept());
-            } catch (const std::exception& e) {
-                // One bad client must not kill the server.
-                std::cerr << "client error: " << e.what() << '\n';
-            }
-        }
+        hpserver::server::ThreadPool::Config cfg;
+        cfg.host        = args.host;
+        cfg.port        = args.port;
+        cfg.num_workers = args.threads;
+        cfg.pin_cpus    = args.pin_cpus;
+        cfg.handler     = &dispatch;
+        cfg.metrics     = &g_metrics;
+
+        hpserver::server::ThreadPool pool(std::move(cfg));
+        g_pool = &pool;
+        pool.start();
+        pool.join();
+
+        std::cout << "shutdown.\n";
     } catch (const std::exception& e) {
         std::cerr << "fatal: " << e.what() << '\n';
         return 1;

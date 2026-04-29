@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hpserver — live</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg:        #18181b;
+  --bg-soft:   #1f1f23;
+  --bg-card:   #1c1c20;
+  --line:      #2a2a30;
+  --line-soft: #232328;
+  --fg:        #e7e5e0;
+  --fg-dim:    #9a9890;
+  --fg-faint:  #6a6862;
+  --amber:     #d4a14a;
+  --amber-dim: #8c6a32;
+  --green:     #6ea96a;
+  --red:       #c4675a;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--amber); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.wrap {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 56px 24px 64px;
+}
+
+/* header */
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+  margin-bottom: 28px;
+}
+.brand {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.brand .name { color: var(--fg); }
+.brand .ver  { color: var(--fg-dim); margin-left: 8px; }
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.status .dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(110,169,106,0.18);
+}
+
+/* tagline */
+.tag {
+  color: var(--fg-dim);
+  margin-bottom: 36px;
+  max-width: 60ch;
+}
+.tag b { color: var(--fg); font-weight: 500; }
+
+/* section title */
+.s-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  margin: 28px 0 12px;
+}
+.s-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+
+/* metric grid */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+@media (max-width: 640px) {
+  .grid { grid-template-columns: repeat(2, 1fr); }
+}
+.cell {
+  background: var(--bg-card);
+  padding: 14px 16px 16px;
+}
+.cell .k {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  margin-bottom: 6px;
+}
+.cell .v {
+  font-size: 22px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.cell .v .unit { font-size: 12px; color: var(--fg-dim); margin-left: 3px; }
+.cell .sub { font-size: 11px; color: var(--fg-dim); margin-top: 4px; }
+
+/* latency chart */
+.chart {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 16px 18px 12px;
+}
+.chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+.chart-head .lbl { font-size: 11px; color: var(--fg-faint); letter-spacing: 0.12em; text-transform: uppercase; }
+.chart-head .legend { font-size: 11px; color: var(--fg-dim); }
+.chart-head .legend .pill { color: var(--amber); }
+.chart-svg {
+  width: 100%;
+  height: 110px;
+  display: block;
+}
+
+/* endpoints list */
+.eps {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ep {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  align-items: center;
+}
+.ep:last-child { border-bottom: none; }
+.ep .m {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--amber-dim);
+  font-weight: 500;
+}
+.ep .p {
+  color: var(--fg);
+}
+.ep .p .desc {
+  color: var(--fg-dim);
+  margin-left: 12px;
+}
+
+/* footer */
+footer {
+  margin-top: 40px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--fg-faint);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* tiny "live" dot */
+.live::after {
+  content: "";
+  display: inline-block;
+  width: 5px; height: 5px;
+  background: var(--amber);
+  border-radius: 50%;
+  margin-left: 6px;
+  animation: pulse 1.6s ease-in-out infinite;
+  vertical-align: middle;
+}
+@keyframes pulse {
+  0%,100% { opacity: 0.35; }
+  50%     { opacity: 1; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand"><span class="name">hpserver</span><span class="ver">v0.1.0</span></div>
+    <div class="status"><span class="dot"></span><span>operational</span></div>
+  </header>
+
+  <p class="tag">
+    A from-scratch HTTP/1.1 server in <b>C++20</b> built for low-latency.
+    Hand-rolled <b>state-machine parser</b>, zero-copy request handling,
+    no external runtime dependencies. The numbers below are live — every
+    request you make to this box updates them.
+  </p>
+
+  <div class="s-title">runtime</div>
+  <div class="grid">
+    <div class="cell">
+      <div class="k">uptime</div>
+      <div class="v" id="m-uptime">—</div>
+      <div class="sub" id="m-since">since boot</div>
+    </div>
+    <div class="cell">
+      <div class="k">requests</div>
+      <div class="v" id="m-req">—</div>
+      <div class="sub" id="m-rps">— rps</div>
+    </div>
+    <div class="cell">
+      <div class="k">connections</div>
+      <div class="v" id="m-conn">—</div>
+      <div class="sub">tcp accepted</div>
+    </div>
+    <div class="cell">
+      <div class="k">errors</div>
+      <div class="v" id="m-err">—</div>
+      <div class="sub" id="m-err-pct">0% of total</div>
+    </div>
+  </div>
+
+  <div class="s-title">latency<span class="live"></span></div>
+  <div class="chart">
+    <div class="chart-head">
+      <div class="lbl">request latency · last 1k samples</div>
+      <div class="legend"><span class="pill">▮</span> distribution</div>
+    </div>
+    <svg class="chart-svg" id="chart" viewBox="0 0 800 110" preserveAspectRatio="none"></svg>
+    <div class="grid" style="margin-top: 10px;">
+      <div class="cell"><div class="k">min</div><div class="v" id="l-min">—<span class="unit">μs</span></div></div>
+      <div class="cell"><div class="k">p50</div><div class="v" id="l-p50">—<span class="unit">μs</span></div></div>
+      <div class="cell"><div class="k">p99</div><div class="v" id="l-p99">—<span class="unit">μs</span></div></div>
+      <div class="cell"><div class="k">max</div><div class="v" id="l-max">—<span class="unit">μs</span></div></div>
+    </div>
+  </div>
+
+  <div class="s-title">endpoints</div>
+  <div class="eps">
+    <div class="ep"><span class="m">GET</span><span class="p">/<span class="desc">this page</span></span></div>
+    <div class="ep"><span class="m">GET</span><span class="p">/hello<span class="desc">plain text demo</span></span></div>
+    <div class="ep"><span class="m">GET</span><span class="p">/goodbye<span class="desc">plain text demo</span></span></div>
+    <div class="ep"><span class="m">GET</span><span class="p">/api/stats<span class="desc">live metrics, json</span></span></div>
+    <div class="ep"><span class="m">GET</span><span class="p">/metrics<span class="desc">prometheus exposition</span></span></div>
+  </div>
+
+  <footer>
+    <span>built with: c++20 · cmake · googletest · github actions</span>
+    <span><a href="https://github.com/Cyrille175/high-performance-http-server-cpp">source on github</a></span>
+  </footer>
+
+</div>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("en-US");
+const fmtUptime = (s) => {
+  if (s < 60)    return s + "s";
+  if (s < 3600)  return Math.floor(s/60) + "m " + (s%60) + "s";
+  if (s < 86400) return Math.floor(s/3600) + "h " + Math.floor((s%3600)/60) + "m";
+  return Math.floor(s/86400) + "d " + Math.floor((s%86400)/3600) + "h";
+};
+
+// We keep a small client-side history so we can draw a moving graph
+// using just /api/stats — even if the server only exposes percentiles,
+// we visualize their evolution over time.
+const HIST = 80;
+const histP50 = [];
+const histP99 = [];
+
+function drawChart() {
+  const svg = $("chart");
+  if (histP99.length < 2) { svg.innerHTML = ""; return; }
+
+  const W = 800, H = 110, PAD = 6;
+  const allMax = Math.max(1, ...histP99);
+
+  const x = (i) => PAD + (i * (W - 2*PAD)) / (HIST - 1);
+  const y = (v) => (H - PAD) - (v / allMax) * (H - 2*PAD);
+
+  const buildPath = (arr) => {
+    const start = HIST - arr.length;
+    return arr.map((v, i) => (i === 0 ? "M" : "L") + x(start + i).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
+  };
+  const buildArea = (arr) => {
+    const start = HIST - arr.length;
+    let d = "M" + x(start).toFixed(1) + " " + (H - PAD);
+    arr.forEach((v, i) => { d += " L" + x(start + i).toFixed(1) + " " + y(v).toFixed(1); });
+    d += " L" + x(start + arr.length - 1).toFixed(1) + " " + (H - PAD) + " Z";
+    return d;
+  };
+
+  // baseline grid
+  const lines = [0.25, 0.5, 0.75].map(t => {
+    const yy = (PAD + t * (H - 2*PAD)).toFixed(1);
+    return `<line x1="0" x2="${W}" y1="${yy}" y2="${yy}" stroke="#232328" stroke-width="1"/>`;
+  }).join("");
+
+  svg.innerHTML = `
+    ${lines}
+    <path d="${buildArea(histP99)}" fill="rgba(212,161,74,0.08)"/>
+    <path d="${buildPath(histP99)}" fill="none" stroke="#d4a14a" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="${buildPath(histP50)}" fill="none" stroke="#6a6862" stroke-width="1" stroke-dasharray="2 3"/>
+  `;
+}
+
+async function tick() {
+  let s;
+  try {
+    const r = await fetch("/api/stats", { cache: "no-store" });
+    if (!r.ok) throw new Error("bad status");
+    s = await r.json();
+  } catch (e) {
+    return;
+  }
+
+  $("m-uptime").textContent = fmtUptime(s.uptime_seconds);
+  $("m-req").textContent    = fmt(s.total_requests);
+  $("m-conn").textContent   = fmt(s.total_connections);
+
+  const errors = s.status["4xx"] + s.status["5xx"];
+  const pct    = s.total_requests ? ((errors * 100) / s.total_requests).toFixed(1) : "0.0";
+  $("m-err").textContent     = fmt(errors);
+  $("m-err-pct").textContent = pct + "% of total";
+  $("m-rps").textContent     = s.rps_1s.toFixed(1) + " rps";
+
+  $("l-min").innerHTML = fmt(s.latency_us.min) + '<span class="unit">μs</span>';
+  $("l-p50").innerHTML = fmt(s.latency_us.p50) + '<span class="unit">μs</span>';
+  $("l-p99").innerHTML = fmt(s.latency_us.p99) + '<span class="unit">μs</span>';
+  $("l-max").innerHTML = fmt(s.latency_us.max) + '<span class="unit">μs</span>';
+
+  histP50.push(s.latency_us.p50);
+  histP99.push(s.latency_us.p99);
+  if (histP50.length > HIST) histP50.shift();
+  if (histP99.length > HIST) histP99.shift();
+  drawChart();
+}
+
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
